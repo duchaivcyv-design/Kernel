@@ -1,108 +1,173 @@
-name: build
+name: build-ipa
 
-# Build tweak bằng runner macOS (không cần máy Mac của bạn).
-# Kết quả: artifact FFVNMenu.dylib + .deb + (tuỳ chọn) IPA đã inject.
+# ============================================================
+# Build tweak -> inject vào IPA đã decrypt -> artifact là IPA.
 #
-# Cách dùng:
-#   1. push repo lên GitHub
-#   2. Actions -> build -> Run workflow
-#   3. tải artifact ở cuối trang chạy
+# Không build .deb nữa. Kết quả duy nhất: FFVNMenu-<run>.ipa
 #
-# Muốn ra IPA: thêm 2 repository secrets
-#   IPA_BASE64   = base64 của file IPA đã decrypt
-#   SIGN_ID      = tên identity ký (bỏ trống = ad-hoc ldid)
-# Cảnh báo: IPA đó phải là bản ĐÃ DECRYPT, nếu không app sẽ crash khi mở.
+# Cần IPA GỐC ĐÃ DECRYPT (bản App Store còn FairPlay thì inject xong mở app crash):
+#   cách 1: đặt link tải trực tiếp vào secret IPA_URL
+#   cách 2: Run workflow -> nhập ô ipa_url
+#   cách 3: commit file vào ipa/*.ipa (git-lfs nếu > 100MB)
+#
+# Secret tuỳ chọn:
+#   IPA_URL  - link tải IPA gốc (direct link, curl tải được)
+#   SIGN_ID  - identity ký, bỏ trống = ad-hoc ldid (TrollStore/Sideloadly tự ký lại)
+# ============================================================
 
 on:
   push:
     branches: [ main, master ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
-      strip:
-        description: "Strip symbol (1 = có)"
+      ipa_url:
+        description: "Link tải IPA gốc ĐÃ DECRYPT (bỏ trống = dùng secret IPA_URL)"
         required: false
-        default: "1"
+        default: ""
+      sign_id:
+        description: "Identity ký (bỏ trống = ad-hoc ldid)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  THEOS: ${{ runner.temp }}/theos
+  IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL }}
+  SIGN_ID_IN: ${{ github.event.inputs.sign_id || secrets.SIGN_ID }}
 
 jobs:
-  build:
-    # Đã đổi thành macos-latest để tự động dùng bản macOS mới nhất ổn định
+  build-ipa:
     runs-on: macos-latest
-    timeout-minutes: 40
-    env:
-      # Khai báo biến môi trường ở cấp job để kiểm tra secret hợp lệ
-      HAS_IPA_SECRET: ${{ secrets.IPA_BASE64 != '' }}
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Show toolchain
+      - name: Toolchain (ldid, xz)
         run: |
-          uname -a
-          xcodebuild -version || true
-          python3 --version
-
-      - name: Install dependencies
-        run: |
-          brew update >/dev/null 2>&1 || true
-          brew install ldid xz insert_dylib >/dev/null 2>&1 || brew install ldid xz || true
-          which ldid || echo "ldid missing"
-
-      - name: Install Theos
-        run: |
-          export THEOS=$HOME/theos
-          git clone --recursive https://github.com/theos/theos.git $THEOS --depth 1
-          curl -L https://github.com/theos/sdks/archive/master.tar.gz -o /tmp/sdks.tgz
-          mkdir -p $THEOS/sdks && tar -xzf /tmp/sdks.tgz -C /tmp
-          cp -r /tmp/sdks-master/iPhoneOS*.sdk $THEOS/sdks/ || true
-          ls $THEOS/sdks
-
-      - name: Generate files
-        run: |
-          python3 tools/gen_obfstr.py
-          python3 tools/gen_layout.py --help >/dev/null
-          python3 tools/check_project.py
-
-      - name: Test C core
-        run: bash scripts/check_local.sh --tests-only
-
-      - name: Build package
-        env:
-          THEOS: ${{ github.workspace }}/../theos
-        run: |
-          export THEOS=$HOME/theos
-          export PATH=$THEOS/bin:$PATH
-          make package FINALPACKAGE=1
-          ls -la packages/ || true
-
-      - name: Collect dylib
-        run: |
-          mkdir -p out
-          DYLIB=$(find .theos/obj -name 'FFVNMenu.dylib' | head -1)
-          if [ -z "$DYLIB" ]; then echo "no dylib"; exit 1; fi
-          cp "$DYLIB" out/FFVNMenu.dylib
-          if [ "${{ github.event.inputs.strip || '1' }}" = "1" ]; then
-            xcrun llvm-strip --strip-all out/FFVNMenu.dylib || strip -x out/FFVNMenu.dylib || true
+          set -euo pipefail
+          brew install ldid xz >/dev/null 2>&1 || true
+          if ! command -v ldid >/dev/null 2>&1; then
+            case "$(uname -m)" in
+              arm64) A=ldid_macosx_arm64 ;;
+              *)     A=ldid_macosx_x86_64 ;;
+            esac
+            curl -fsSL -o /tmp/ldid "https://github.com/ProcursusTeam/ldid/releases/latest/download/$A"
+            chmod +x /tmp/ldid
+            sudo mv /tmp/ldid /usr/local/bin/ldid
           fi
-          ls -la out/
+          ldid -h 2>&1 | head -2 || true
+          python3 --version
+          uname -m
 
-      - name: Inject IPA (optional)
-        # Sử dụng biến env.HAS_IPA_SECRET thay vì secrets trực tiếp trong if
-        if: env.HAS_IPA_SECRET == 'true'
-        env:
-          IPA_BASE64: ${{ secrets.IPA_BASE64 }}
-          SIGN_ID: ${{ secrets.SIGN_ID }}
+      - name: Theos + SDK
         run: |
-          echo "$IPA_BASE64" | base64 -d > /tmp/in.ipa
-          bash scripts/inject_ipa.sh /tmp/in.ipa out/FFVNMenu.dylib /tmp/out.ipa || echo "inject failed (xem log)"
-          cp /tmp/out.ipa out/ 2>/dev/null || true
+          set -euo pipefail
+          if [ ! -d "$THEOS/makefiles" ]; then
+            git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          fi
+          if [ -z "$(ls -A "$THEOS/sdks" 2>/dev/null || true)" ]; then
+            curl -fsSL https://github.com/theos/sdks/archive/master.tar.gz -o /tmp/sdks.tgz
+            rm -rf /tmp/sdks && mkdir -p /tmp/sdks
+            tar -xzf /tmp/sdks.tgz -C /tmp/sdks
+            mkdir -p "$THEOS/sdks"
+            cp -R /tmp/sdks/sdks-master/*.sdk "$THEOS/sdks/" 2>/dev/null || true
+          fi
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+          ls "$THEOS/sdks" | head -5
 
-      - name: Upload artifacts
+      - name: Generate + check
+        run: |
+          set -euo pipefail
+          python3 tools/gen_obfstr.py
+          python3 tools/check_project.py
+          bash scripts/check_local.sh --tests-only
+
+      - name: Build dylib
+        run: |
+          set -euo pipefail
+          make clean >/dev/null 2>&1 || true
+          make -j"$(sysctl -n hw.ncpu)"
+          mkdir -p out
+          DYLIB="$(find .theos/obj -name 'FFVNMenu.dylib' -type f | head -1)"
+          [ -n "$DYLIB" ] || { echo "::error::không build ra FFVNMenu.dylib"; exit 1; }
+          cp "$DYLIB" out/FFVNMenu.dylib
+          lipo -info out/FFVNMenu.dylib
+          otool -L out/FFVNMenu.dylib | sed -n '1,15p'
+          if otool -L out/FFVNMenu.dylib | grep -qi substrate; then
+            echo "::error::dylib còn link substrate -> máy không JB sẽ không load được"
+            exit 1
+          fi
+
+      - name: Lấy IPA gốc
+        run: |
+          set -euo pipefail
+          IPA=""
+          if [ -n "${IPA_URL_IN}" ]; then
+            echo "tải IPA từ URL..."
+            curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/base.ipa" "$IPA_URL_IN"
+            IPA="$RUNNER_TEMP/base.ipa"
+          elif ls ipa/*.ipa >/dev/null 2>&1; then
+            IPA="$(ls ipa/*.ipa | head -1)"
+            echo "dùng IPA trong repo: $IPA"
+          else
+            echo "::error::Chưa có IPA gốc đã decrypt. Thêm secret IPA_URL (link tải trực tiếp) hoặc chạy workflow với ô ipa_url, hoặc commit ipa/*.ipa. Không có IPA gốc thì không thể ra IPA — CI chỉ build được tweak, không tạo được app FreeFire."
+            exit 1
+          fi
+          ls -lh "$IPA"
+          SIZE=$(stat -f%z "$IPA")
+          if [ "$SIZE" -lt 10000000 ]; then
+            echo "::warning::file IPA chỉ ${SIZE} byte, kiểm tra lại link tải"
+          fi
+          echo "BASE_IPA=$IPA" >> "$GITHUB_ENV"
+
+      - name: Inject + ký -> IPA
+        run: |
+          set -euo pipefail
+          OUT="out/FFVNMenu-${GITHUB_RUN_NUMBER}.ipa"
+          SIGN_ARGS=()
+          if [ -n "${SIGN_ID_IN}" ]; then SIGN_ARGS=(--sign "$SIGN_ID_IN"); fi
+          python3 scripts/inject_ipa.py "$BASE_IPA" out/FFVNMenu.dylib "$OUT" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}
+          echo "OUT_IPA=$OUT" >> "$GITHUB_ENV"
+
+      - name: Verify IPA
+        run: |
+          set -euo pipefail
+          ls -lh "$OUT_IPA"
+          unzip -l "$OUT_IPA" | grep -E "Frameworks/FFVNMenu\.dylib|Payload/[^/]+\.app/$" || true
+          rm -rf "$RUNNER_TEMP/verify" && mkdir -p "$RUNNER_TEMP/verify"
+          unzip -qq "$OUT_IPA" -d "$RUNNER_TEMP/verify"
+          APP="$(find "$RUNNER_TEMP/verify/Payload" -maxdepth 1 -name '*.app' | head -1)"
+          [ -n "$APP" ] || { echo "::error::IPA ra không có Payload/*.app"; exit 1; }
+          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          otool -L "$BIN" | grep -q "FFVNMenu.dylib" || { echo "::error::binary chưa có load command"; exit 1; }
+          echo "load command OK"
+          otool -l "$BIN" | grep -A2 LC_ENCRYPTION_INFO | tail -3 || true
+          codesign -dv "$BIN" 2>&1 | head -4 || true
+          echo "=== xong: $(du -h "$OUT_IPA" | cut -f1) ==="
+
+      - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: ffvn-menu-v2
-          path: |
-            out/**
-            packages/*.deb
-          if-no-files-found: warn
+          name: FFVNMenu-IPA-${{ github.run_number }}
+          path: ${{ env.OUT_IPA }}
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 14
+
+      - name: Gắn IPA vào Release (khi push tag)
+        if: github.ref_type == 'tag'
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.OUT_IPA }}
