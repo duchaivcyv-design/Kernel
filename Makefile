@@ -97,11 +97,11 @@ FFVNMenu_CFLAGS   = -fobjc-arc -I$(THEOS_PROJECT_DIR)/src -O2 -fvisibility=hidde
                     -fno-stack-protector -Wall -Wno-unused-function -Wno-unused-variable \
                     -Wno-deprecated-declarations
 
-# Cờ này chỉ áp dụng riêng cho các file C (.c), hoàn toàn hợp lệ
+# Cờ C chuẩn cho các file .c (Rất an toàn)
 FFVNMenu_CCFLAGS  = -std=gnu11
 
-# ĐÃ XÓA DÒNG FFVNMenu_OBJCFLAGS = -std=gnu11 Ở ĐÂY
-# Vì Tweak.xm là Objective-C++, nó sẽ tự động dùng chuẩn C++ mặc định của Xcode.
+# ĐÃ XOÁ SẠCH DÒNG FFVNMenu_OBJCFLAGS = -std=gnu11
+# Tweak.xm sẽ tự động dùng chuẩn C++ mặc định (gnu++14/17) do Xcode quy định.
 
 FFVNMenu_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics CoreFoundation CoreMotion
 FFVNMenu_PRIVATE_FRAMEWORKS = IOKit
