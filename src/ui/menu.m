@@ -18,6 +18,9 @@
 
 #pragma mark - FFVNMenuView
 
+@interface FFVNMenuView () <UITableViewDataSource, UITableViewDelegate>
+@end
+
 @implementation FFVNMenuView
 
 - (instancetype)initWithFrame:(CGRect)frame {
