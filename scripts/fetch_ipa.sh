@@ -167,18 +167,17 @@ if [ "$SIZE" -lt 10485760 ]; then
 fi
 
 python3 - "$OUT" <<'PY'
-import sys, zipfile
+import sys, zipfile, re
 p = sys.argv[1]
 try:
     z = zipfile.ZipFile(p)
 except Exception as e:
     print("LỖI: không mở được IPA: %s" % e); sys.exit(1)
 names = z.namelist()
-apps = [n for n in names if n.startswith("Payload/") and n.endswith(".app/")]
+# chấp nhận cả IPA có entry thư mục "Payload/X.app/" và IPA không có entry thư mục
+apps = [n for n in names if re.match(r"^Payload/[^/]+\.app(/|$)", n)]
 if not apps:
     print("LỖI: IPA không có Payload/*.app — file tải về không phải app iOS"); sys.exit(1)
-if "Payload/" not in names[0] and not any(n.startswith("Payload/") for n in names):
-    print("LỖI: cấu trúc IPA sai (thiếu thư mục Payload/)"); sys.exit(1)
 print("IPA hợp lệ: %s (%d entry)" % (apps[0], len(names)))
 PY
 
