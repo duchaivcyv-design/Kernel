@@ -1,0 +1,28 @@
+# ---- Theos / build ----
+.theos/
+packages/
+_obj/
+obj/
+*.dylib
+*.deb
+*.ipa
+*.tipa
+build/
+out/
+dist/
+
+# ---- sinh lại bằng scripts/gen_all.sh (bản mặc định vẫn commit để clone là build được) ----
+# src/game/layout.h
+# src/kern/koff.h
+# src/common/obf_table.c
+# src/common/obf_table.h
+
+# ---- rác ----
+*.o
+*.d
+*.log
+.DS_Store
+__pycache__/
+*.pyc
+.vscode/
+.idea/
