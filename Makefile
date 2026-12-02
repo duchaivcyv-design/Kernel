@@ -120,16 +120,35 @@ FFVNMenu_PRIVATE_FRAMEWORKS = IOKit
 # Symbol hệ thống đã được giải bằng -Wl,-undefined,dynamic_lookup bên dưới,
 # nên bỏ -lsubstrate để tránh "ld: library not found for -lsubstrate"
 # khi Theos không kèm sẵn lib đó.
-FFVNMenu_LDFLAGS  = -Wl,-undefined,dynamic_lookup -Wl,-dead_strip -Wl,-no_deduplicate
+# -Wl,-x : strip toàn bộ local symbol ngay ở bước link (thay cho việc strip
+#          thủ công sau khi link — xem ghi chú bên dưới).
+FFVNMenu_LDFLAGS  = -Wl,-undefined,dynamic_lookup -Wl,-dead_strip -Wl,-no_deduplicate -Wl,-x
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-# strip symbol sau khi link (bắt buộc: giảm string lộ)
-after-FFVNMenu-all::
-	@if [ -f "$(THEOS_OBJ_DIR)/$(TWEAK_NAME).dylib" ]; then \
-		$(ECHO_STRIPPING) $(TWEAK_NAME).dylib; \
-		$(TARGET_STRIP) --strip-all "$(THEOS_OBJ_DIR)/$(TWEAK_NAME).dylib" || true; \
-	fi
+# ------------------------------------------------------------
+# KHÔNG tự thêm rule strip sau khi link
+#
+# Theos đã tự strip dylib rồi (log: "==> Stripping FFVNMenu (arm64e)…").
+# Rule tự viết kiểu này sẽ chết:
+#
+#   after-FFVNMenu-all::
+#       @if [ -f "…dylib" ]; then \
+#           $(ECHO_STRIPPING) FFVNMenu.dylib; \      # <-- SAI
+#           $(TARGET_STRIP) --strip-all "…dylib"; \
+#       fi
+#
+# vì $(ECHO_STRIPPING) của Theos expand thành:
+#   @(printf "\e[0;3%im==> …%s…\e[m\n" 4 "Stripping …"); set -o pipefail; (
+# tức là nó MỞ một subshell và chờ lệnh strip thật đứng ngay sau, còn dấu "@"
+# chỉ có tác dụng khi nằm ở ĐẦU dòng recipe. Đem nó đi theo sau "then" hoặc
+# đem "FFVNMenu.dylib" làm đối số cho nó → bash:
+#   syntax error near unexpected token `printf'
+#
+# Ngoài ra rule after-…-all chạy sau bước Merging/Signing của Theos, strip ở
+# đó sẽ làm hỏng chữ ký của dylib rootless. Muốn giảm symbol thì dùng -Wl,-x
+# ở LDFLAGS như trên, hoặc $(TWEAK_NAME)_STRIP_FLAGS nếu cần strip mạnh hơn.
+# ------------------------------------------------------------
 
 after-install::
 	install.exec "killall -9 FreeFire || true"
