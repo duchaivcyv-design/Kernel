@@ -2,8 +2,7 @@ name: build-ipa
 
 # ============================================================
 # Build tweak -> inject vào IPA đã decrypt -> artifact là IPA.
-#
-# Không build .deb nữa. Kết quả duy nhất: FFVNMenu-<run>.ipa
+# Không build .deb. Kết quả duy nhất: FFVNMenu-<run>.ipa
 #
 # Cần IPA GỐC ĐÃ DECRYPT (bản App Store còn FairPlay thì inject xong mở app crash):
 #   cách 1: đặt link tải trực tiếp vào secret IPA_URL
@@ -13,6 +12,12 @@ name: build-ipa
 # Secret tuỳ chọn:
 #   IPA_URL  - link tải IPA gốc (direct link, curl tải được)
 #   SIGN_ID  - identity ký, bỏ trống = ad-hoc ldid (TrollStore/Sideloadly tự ký lại)
+#
+# FIX 2026-12-02: bỏ "runner" khỏi env cấp workflow.
+#   "Invalid workflow file ... (Line: 43, Col: 10): Unrecognized named-value: 'runner'"
+#   -> context "runner" chỉ tồn tại trong 1 step (env/if/run/with của step),
+#      KHÔNG có ở env cấp workflow hay env cấp job. THEOS giờ được ghi vào
+#      $GITHUB_ENV ngay trong step "Toolchain", các step sau tự có.
 # ============================================================
 
 on:
@@ -39,10 +44,9 @@ concurrency:
   group: build-ipa-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  THEOS: ${{ runner.temp }}/theos
-  IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL }}
-  SIGN_ID_IN: ${{ github.event.inputs.sign_id || secrets.SIGN_ID }}
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build-ipa:
@@ -56,6 +60,7 @@ jobs:
       - name: Toolchain (ldid, xz)
         run: |
           set -euo pipefail
+          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
           brew install ldid xz >/dev/null 2>&1 || true
           if ! command -v ldid >/dev/null 2>&1; then
             case "$(uname -m)" in
@@ -69,6 +74,7 @@ jobs:
           ldid -h 2>&1 | head -2 || true
           python3 --version
           uname -m
+          echo "THEOS sẽ dùng: $RUNNER_TEMP/theos"
 
       - name: Theos + SDK
         run: |
@@ -110,10 +116,12 @@ jobs:
           fi
 
       - name: Lấy IPA gốc
+        env:
+          IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL }}
         run: |
           set -euo pipefail
           IPA=""
-          if [ -n "${IPA_URL_IN}" ]; then
+          if [ -n "${IPA_URL_IN:-}" ]; then
             echo "tải IPA từ URL..."
             curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/base.ipa" "$IPA_URL_IN"
             IPA="$RUNNER_TEMP/base.ipa"
@@ -132,11 +140,13 @@ jobs:
           echo "BASE_IPA=$IPA" >> "$GITHUB_ENV"
 
       - name: Inject + ký -> IPA
+        env:
+          SIGN_ID_IN: ${{ github.event.inputs.sign_id || secrets.SIGN_ID }}
         run: |
           set -euo pipefail
           OUT="out/FFVNMenu-${GITHUB_RUN_NUMBER}.ipa"
           SIGN_ARGS=()
-          if [ -n "${SIGN_ID_IN}" ]; then SIGN_ARGS=(--sign "$SIGN_ID_IN"); fi
+          if [ -n "${SIGN_ID_IN:-}" ]; then SIGN_ARGS=(--sign "$SIGN_ID_IN"); fi
           python3 scripts/inject_ipa.py "$BASE_IPA" out/FFVNMenu.dylib "$OUT" ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}
           echo "OUT_IPA=$OUT" >> "$GITHUB_ENV"
 
