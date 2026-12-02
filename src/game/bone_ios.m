@@ -18,6 +18,7 @@
 
 #include "bone_ios.h"
 #include "layout.h"
+#include "entity.h"
 #include "common/log.h"
 #include "common/timing.h"
 #include "util/vecmath.h"
