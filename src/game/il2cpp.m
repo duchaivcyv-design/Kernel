@@ -22,7 +22,7 @@ typedef il2_field_t  (*fn_class_field)(il2_class_t, const char *);
 typedef int          (*fn_field_offset)(il2_field_t);
 typedef il2_method_t (*fn_class_method)(il2_class_t, const char *, int);
 typedef void *       (*fn_method_ptr)(il2_method_t);
-typedef void         (*fn_runtime_invoke)(il2_method_t, void *, void **, void **);
+typedef void *       (*fn_runtime_invoke)(il2_method_t, void *, void **, void **); // <-- ĐÃ SỬA DÒNG NÀY
 typedef il2_class_t  (*fn_object_class)(void *);
 typedef const char  *(*fn_class_name)(il2_class_t);
 
