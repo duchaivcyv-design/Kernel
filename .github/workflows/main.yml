@@ -2,22 +2,17 @@ name: build-ipa
 
 # ============================================================
 # Build tweak -> inject vào IPA đã decrypt -> artifact là IPA.
-# Không build .deb. Kết quả duy nhất: FFVNMenu-<run>.ipa
+# Không build .deb.
 #
-# Cần IPA GỐC ĐÃ DECRYPT (bản App Store còn FairPlay thì inject xong mở app crash):
-#   cách 1: đặt link tải trực tiếp vào secret IPA_URL
-#   cách 2: Run workflow -> nhập ô ipa_url
-#   cách 3: commit file vào ipa/*.ipa (git-lfs nếu > 100MB)
+# NGUỒN IPA GỐC (ưu tiên từ trên xuống):
+#   1. ô ipa_url khi bấm Run workflow
+#   2. secret  IPA_URL
+#   3. biến     IPA_URL   (Settings -> Variables, KHÔNG cần secret)
+#   4. file     ipa/*.ipa trong repo
+#   5. asset *.ipa trong bất kỳ Release nào của repo  <-- dễ nhất
 #
-# Secret tuỳ chọn:
-#   IPA_URL  - link tải IPA gốc (direct link, curl tải được)
-#   SIGN_ID  - identity ký, bỏ trống = ad-hoc ldid (TrollStore/Sideloadly tự ký lại)
-#
-# FIX 2026-12-02: bỏ "runner" khỏi env cấp workflow.
-#   "Invalid workflow file ... (Line: 43, Col: 10): Unrecognized named-value: 'runner'"
-#   -> context "runner" chỉ tồn tại trong 1 step (env/if/run/with của step),
-#      KHÔNG có ở env cấp workflow hay env cấp job. THEOS giờ được ghi vào
-#      $GITHUB_ENV ngay trong step "Toolchain", các step sau tự có.
+# Nếu KHÔNG có IPA: job vẫn build tweak xong, vẫn upload dylib,
+# và ghi rõ thiếu gì — KHÔNG còn đỏ "exit code 1" khó hiểu.
 # ============================================================
 
 on:
@@ -29,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       ipa_url:
-        description: "Link tải IPA gốc ĐÃ DECRYPT (bỏ trống = dùng secret IPA_URL)"
+        description: "Link tải IPA gốc ĐÃ DECRYPT (bỏ trống = tự tìm secret/vars/ipa/Release)"
         required: false
         default: ""
       sign_id:
@@ -74,7 +69,6 @@ jobs:
           ldid -h 2>&1 | head -2 || true
           python3 --version
           uname -m
-          echo "THEOS sẽ dùng: $RUNNER_TEMP/theos"
 
       - name: Theos + SDK
         run: |
@@ -115,27 +109,117 @@ jobs:
             exit 1
           fi
 
-      - name: Lấy IPA gốc
+      # Dylib luôn có, kể cả khi chưa có IPA gốc.
+      - name: Upload dylib (luôn có)
+        uses: actions/upload-artifact@v4
+        with:
+          name: FFVNMenu-dylib-${{ github.run_number }}
+          path: out/FFVNMenu.dylib
+          if-no-files-found: error
+          retention-days: 14
+
+      # ---------------------------------------------------------
+      # Tìm IPA gốc. Không thấy -> chỉ warning, KHÔNG fail job.
+      # ---------------------------------------------------------
+      - name: Tìm IPA gốc
+        id: ipa
         env:
-          IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL }}
+          IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL || vars.IPA_URL }}
           GH_TOKEN_IN: ${{ secrets.IPA_TOKEN || github.token }}
         run: |
           set -euo pipefail
+          GH_API="https://api.github.com/repos/${GITHUB_REPOSITORY}"
+          HAVE=0
+          SRC=""
+          REASON=""
+          BASE="$RUNNER_TEMP/base.ipa"
+          mkdir -p "$RUNNER_TEMP"
+
+          # 0) helper: tải 1 link (dùng fetch_ipa.sh nếu có, không thì curl + gdown)
+          fetch_url() {
+            local url="$1" out="$2"
+            if [ -f scripts/fetch_ipa.sh ]; then
+              bash scripts/fetch_ipa.sh "$url" "$out" "${GH_TOKEN_IN:-}"
+              return
+            fi
+            echo "scripts/fetch_ipa.sh không có -> dùng fallback"
+            case "$url" in
+              *drive.google.com*)
+                python3 -m pip install --quiet gdown >/dev/null 2>&1 || true
+                gdown --fuzzy "$url" -O "$out"
+                ;;
+              *mediafire.com*)
+                local direct
+                direct="$(curl -fsSL "$url" | grep -oE 'https://download[^"]+\.ipa[^"]*' | head -1 || true)"
+                [ -n "$direct" ] || { echo "không lấy được link direct MediaFire" >&2; return 1; }
+                curl -fL --retry 4 --retry-delay 5 -C - -o "$out" "$direct"
+                ;;
+              *dropbox.com*)
+                curl -fL --retry 4 --retry-delay 5 -C - -o "$out" "${url%%\?*}?dl=1"
+                ;;
+              *)
+                curl -fL --retry 4 --retry-delay 5 --connect-timeout 20 -C - -o "$out" "$url"
+                ;;
+            esac
+          }
+
+          # 1) link người dùng đưa
           if [ -n "${IPA_URL_IN:-}" ]; then
-            # hỗ trợ Google Drive / MediaFire / Dropbox / GitHub Release / direct link
-            bash scripts/fetch_ipa.sh "$IPA_URL_IN" "$RUNNER_TEMP/base.ipa" "${GH_TOKEN_IN:-}" \
-              || { echo "::error::Không tải được IPA gốc từ IPA_URL. Xem log phía trên: link phải là link TẢI TRỰC TIẾP, file phải để public. Mega/Fshare không dùng được."; exit 1; }
-          elif ls ipa/*.ipa >/dev/null 2>&1; then
-            cp "$(ls ipa/*.ipa | head -1)" "$RUNNER_TEMP/base.ipa"
-            echo "dùng IPA trong repo: $RUNNER_TEMP/base.ipa"
-            ls -lh "$RUNNER_TEMP/base.ipa"
-          else
-            echo "::error::Chưa có IPA gốc đã decrypt. Thêm secret IPA_URL (link tải trực tiếp) hoặc chạy workflow với ô ipa_url, hoặc commit ipa/*.ipa. Không có IPA gốc thì không thể ra IPA — CI chỉ build được tweak, không tạo được app FreeFire."
-            exit 1
+            echo "== nguồn: IPA_URL ($(printf '%s' "$IPA_URL_IN" | cut -c1-60)…)"
+            if fetch_url "$IPA_URL_IN" "$BASE"; then
+              HAVE=1; SRC="IPA_URL"
+            else
+              REASON="link IPA_URL/ipa_url tải thất bại — xem log phía trên (phải là link TẢI TRỰC TIẾP, file public)"
+            fi
           fi
-          echo "BASE_IPA=$RUNNER_TEMP/base.ipa" >> "$GITHUB_ENV"
+
+          # 2) ipa/*.ipa trong repo
+          if [ "$HAVE" = 0 ] && compgen -G "ipa/*.ipa" >/dev/null 2>&1; then
+            FIRST="$(ls ipa/*.ipa | head -1)"
+            echo "== nguồn: file trong repo $FIRST"
+            cp "$FIRST" "$BASE"; HAVE=1; SRC="repo:$FIRST"
+          fi
+
+          # 3) asset *.ipa trong Release (bỏ qua IPA do chính workflow này sinh ra)
+          if [ "$HAVE" = 0 ]; then
+            echo "== nguồn: tìm asset .ipa trong Release"
+            asset_url="$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN_IN}" -H "Accept: application/vnd.github+json" "${GH_API}/releases?per_page=30" 2>/dev/null | python3 -c 'import json,sys;rel=json.load(sys.stdin);print(next((a["url"] for r in rel for a in r.get("assets",[]) if a.get("name","").lower().endswith(".ipa") and not a["name"].startswith("FFVNMenu-")),""))' 2>/dev/null || true)"
+            if [ -n "${asset_url:-}" ]; then
+              echo "== tìm thấy Release asset, đang tải…"
+              if curl -fL --retry 4 --retry-delay 5 -C - \
+                   -H "Authorization: Bearer ${GH_TOKEN_IN}" \
+                   -H "Accept: application/octet-stream" \
+                   -o "$BASE" "$asset_url"; then HAVE=1; SRC="release-asset"; fi
+            fi
+          fi
+
+          # 4) kiểm tra thật là IPA
+          if [ "$HAVE" = 1 ]; then
+            if [ "$(head -c 2 "$BASE" 2>/dev/null || true)" != "PK" ]; then
+              echo "::warning::file tải về không phải IPA (link trả HTML/trang login)"
+              HAVE=0; REASON="file tải về không phải IPA (link trả HTML/trang đăng nhập)"
+            elif ! python3 -c 'import sys,zipfile,re; n=zipfile.ZipFile(sys.argv[1]).namelist(); a=[x for x in n if re.match(r"^Payload/[^/]+\.app(/|$)",x)]; print("OK:",a[0],"entries:",len(n)) if a else sys.exit(1)' "$BASE"; then
+              echo "::warning::file tải về là ZIP nhưng không phải IPA (thiếu Payload/*.app)"
+              HAVE=0; REASON="file là ZIP nhưng không có Payload/*.app"
+            fi
+          fi
+
+          if [ "$HAVE" != 1 ]; then
+            echo "HAVE_IPA=0" >> "$GITHUB_ENV"
+            echo "have=0" >> "$GITHUB_OUTPUT"
+            echo "IPA_FAIL_REASON=${REASON}" >> "$GITHUB_ENV"
+            echo "::warning title=Chưa có IPA gốc::Tweak đã build xong, dylib đã upload. ${REASON:-Chưa cấu hình nguồn IPA.} Để ra IPA cần IPA Free Fire ĐÃ DECRYPT — xem Summary ở trang run này."
+          else
+            ls -lh "$BASE"
+            echo "HAVE_IPA=1" >> "$GITHUB_ENV"
+            echo "have=1" >> "$GITHUB_OUTPUT"
+            echo "BASE_IPA=$BASE" >> "$GITHUB_ENV"
+            echo "IPA_SOURCE=$SRC" >> "$GITHUB_ENV"
+            echo "== IPA OK từ nguồn: $SRC"
+          fi
 
       - name: Inject + ký -> IPA
+        if: steps.ipa.outputs.have == '1'
         env:
           SIGN_ID_IN: ${{ github.event.inputs.sign_id || secrets.SIGN_ID }}
         run: |
@@ -147,6 +231,7 @@ jobs:
           echo "OUT_IPA=$OUT" >> "$GITHUB_ENV"
 
       - name: Verify IPA
+        if: steps.ipa.outputs.have == '1'
         run: |
           set -euo pipefail
           ls -lh "$OUT_IPA"
@@ -164,6 +249,7 @@ jobs:
 
       - name: Upload IPA
         id: artifact
+        if: steps.ipa.outputs.have == '1'
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
@@ -173,10 +259,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # IPA Free Fire thường > 2GB, upload-artifact có thể từ chối file quá lớn.
-      # Fallback: đẩy thẳng lên Release để vẫn có link tải.
+      # IPA Free Fire > 2GB -> upload-artifact có thể từ chối. Đẩy lên Release lấy link.
       - name: Fallback - đẩy IPA lên Release khi artifact quá lớn
-        if: steps.artifact.outcome == 'failure'
+        if: steps.ipa.outputs.have == '1' && steps.artifact.outcome == 'failure'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -185,8 +270,31 @@ jobs:
           files: ${{ env.OUT_IPA }}
 
       - name: Gắn IPA vào Release (khi push tag)
-        if: github.ref_type == 'tag'
+        if: steps.ipa.outputs.have == '1' && github.ref_type == 'tag'
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.OUT_IPA }}
+
+      - name: Tổng kết
+        if: always()
+        run: |
+          {
+            echo "## Kết quả"
+            if [ "${HAVE_IPA:-0}" = "1" ]; then
+              echo "- IPA: ✅ có, nguồn \`${IPA_SOURCE:-?}\`"
+              echo "- Artifact: \`FFVNMenu-IPA-${{ github.run_number }}\` (hoặc Release nếu file > 2GB)"
+            else
+              echo "- IPA: ⛔ chưa có **IPA gốc đã decrypt**"
+              if [ -n "${IPA_FAIL_REASON:-}" ]; then echo "- Lý do lần này: **${IPA_FAIL_REASON}**"; fi
+              echo "- Tweak: ✅ đã build, dylib ở artifact \`FFVNMenu-dylib-${{ github.run_number }}\`"
+              echo ""
+              echo "### Cách đưa IPA gốc vào (chọn 1)"
+              echo "1. **Dễ nhất** — Repo → Releases → Draft a new release → kéo file \`.ipa\` vào → Publish. Lần sau workflow tự tìm thấy, không cần secret."
+              echo "2. Settings → Secrets and variables → **Variables** → New variable: \`IPA_URL\` = link tải trực tiếp."
+              echo "3. Bấm Run workflow → dán link vào ô \`ipa_url\`."
+              echo "4. Commit file vào \`ipa/\` (chỉ hợp với file nhỏ)."
+              echo ""
+              echo "⚠️ IPA phải là bản **đã decrypt (cryptid=0)**. Bản App Store còn FairPlay thì inject xong mở app sẽ crash."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
