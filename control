@@ -1,0 +1,9 @@
+Package: com.zaka.ffvnmenu
+Name: FFVN Kernel Menu
+Version: 2.0.0
+Architecture: iphoneos-arm64
+Description: Menu FF VN v2 — kernel assisted, bone/anim aware, iOS 15+, cần jailbreak
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 15.0)

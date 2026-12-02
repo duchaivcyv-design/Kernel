@@ -1,0 +1,9 @@
+{
+    Filter = {
+        Bundles = (
+            "com.dts.freefireth",
+            "com.dts.freefirevn",
+            "com.dts.freefiremax"
+        );
+    };
+}

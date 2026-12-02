@@ -1,0 +1,61 @@
+# ============================================================
+# ffvn.koff — bảng offset kernel
+#
+# ⚠️ CÁC GIÁ TRỊ DƯỚI ĐÂY LÀ VÍ DỤ MINH HOẠ, KHÔNG PHẢI OFFSET THẬT.
+#    Offset khác nhau mỗi iOS build. Điền đúng máy bạn (docs/04-KERNEL.md).
+#    Sai -> verify fail -> tool tự hạ userland (không panic).
+#
+# Copy sang: /var/mobile/Library/Preferences/ffvn.koff
+# ============================================================
+ios=16.1
+
+# ---- struct proc ----
+proc_pid=0x18
+proc_ppid=0x1c
+proc_task=0x10
+proc_ucred=0x100
+proc_flag=0x1b0
+proc_csflags=0x1b8
+proc_textvp=0x2a8
+proc_name=0x360
+proc_list=0x8
+
+# ---- struct task ----
+task_vm_map=0x20
+task_itk=0x30
+task_proc=0x2c0
+task_threads=0x28
+task_map=0x48
+
+# ---- struct vm_map ----
+map_hdr=0x10
+map_hdr_links=0x0
+map_pmap=0x48
+map_size=0x100
+
+# ---- struct vm_map_entry ----
+vme_links=0x0
+vme_start=0x10
+vme_end=0x18
+vme_object=0x40
+vme_offset=0x48
+vme_prot=0x50
+vme_maxprot=0x54
+vme_flags=0x58
+vme_size=0x88
+
+# ---- pmap ----
+pmap_tte=0x30
+pmap_ttep=0x38
+pmap_ptd=0x40
+pte_shift=3
+
+# ---- dyld ----
+dyld_infos=0x0
+dyld_info_array=0x8
+dyld_info_count=0x4
+dyld_image_name=0x8
+
+# ---- thread ----
+thread_list=0x0
+thread_tid=0x10
