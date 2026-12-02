@@ -51,7 +51,7 @@ defaults:
 jobs:
   build-ipa:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -118,26 +118,22 @@ jobs:
       - name: Lấy IPA gốc
         env:
           IPA_URL_IN: ${{ github.event.inputs.ipa_url || secrets.IPA_URL }}
+          GH_TOKEN_IN: ${{ secrets.IPA_TOKEN || github.token }}
         run: |
           set -euo pipefail
-          IPA=""
           if [ -n "${IPA_URL_IN:-}" ]; then
-            echo "tải IPA từ URL..."
-            curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 -o "$RUNNER_TEMP/base.ipa" "$IPA_URL_IN"
-            IPA="$RUNNER_TEMP/base.ipa"
+            # hỗ trợ Google Drive / MediaFire / Dropbox / GitHub Release / direct link
+            bash scripts/fetch_ipa.sh "$IPA_URL_IN" "$RUNNER_TEMP/base.ipa" "${GH_TOKEN_IN:-}" \
+              || { echo "::error::Không tải được IPA gốc từ IPA_URL. Xem log phía trên: link phải là link TẢI TRỰC TIẾP, file phải để public. Mega/Fshare không dùng được."; exit 1; }
           elif ls ipa/*.ipa >/dev/null 2>&1; then
-            IPA="$(ls ipa/*.ipa | head -1)"
-            echo "dùng IPA trong repo: $IPA"
+            cp "$(ls ipa/*.ipa | head -1)" "$RUNNER_TEMP/base.ipa"
+            echo "dùng IPA trong repo: $RUNNER_TEMP/base.ipa"
+            ls -lh "$RUNNER_TEMP/base.ipa"
           else
             echo "::error::Chưa có IPA gốc đã decrypt. Thêm secret IPA_URL (link tải trực tiếp) hoặc chạy workflow với ô ipa_url, hoặc commit ipa/*.ipa. Không có IPA gốc thì không thể ra IPA — CI chỉ build được tweak, không tạo được app FreeFire."
             exit 1
           fi
-          ls -lh "$IPA"
-          SIZE=$(stat -f%z "$IPA")
-          if [ "$SIZE" -lt 10000000 ]; then
-            echo "::warning::file IPA chỉ ${SIZE} byte, kiểm tra lại link tải"
-          fi
-          echo "BASE_IPA=$IPA" >> "$GITHUB_ENV"
+          echo "BASE_IPA=$RUNNER_TEMP/base.ipa" >> "$GITHUB_ENV"
 
       - name: Inject + ký -> IPA
         env:
@@ -167,6 +163,8 @@ jobs:
           echo "=== xong: $(du -h "$OUT_IPA" | cut -f1) ==="
 
       - name: Upload IPA
+        id: artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: FFVNMenu-IPA-${{ github.run_number }}
@@ -174,6 +172,17 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+      # IPA Free Fire thường > 2GB, upload-artifact có thể từ chối file quá lớn.
+      # Fallback: đẩy thẳng lên Release để vẫn có link tải.
+      - name: Fallback - đẩy IPA lên Release khi artifact quá lớn
+        if: steps.artifact.outcome == 'failure'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: FFVNMenu build ${{ github.run_number }}
+          body: "IPA inject sẵn FFVNMenu, build từ commit ${{ github.sha }}"
+          files: ${{ env.OUT_IPA }}
 
       - name: Gắn IPA vào Release (khi push tag)
         if: github.ref_type == 'tag'
