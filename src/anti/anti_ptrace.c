@@ -21,8 +21,24 @@
 
 #if defined(__APPLE__)
 #include <sys/types.h>
-#include <sys/ptrace.h>
 #include <mach/mach.h>
+
+/* ---- Khai báo thủ công các hằng số ptrace của Darwin (iOS SDK không có) ---- */
+#ifndef PT_TRACE_ME
+#define PT_TRACE_ME     0
+#endif
+#ifndef PT_ATTACH
+#define PT_ATTACH       10
+#endif
+#ifndef PT_ATTACHEXC
+#define PT_ATTACHEXC    14
+#endif
+#ifndef PT_DENY_ATTACH
+#define PT_DENY_ATTACH  31
+#endif
+
+/* Khai báo extern hàm ptrace vì SDK không có sys/ptrace.h */
+extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
 
 typedef int (*ptrace_fn)(int, pid_t, caddr_t, int);
 static ptrace_fn orig_ptrace = NULL;
