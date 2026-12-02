@@ -27,6 +27,9 @@ jobs:
   build:
     runs-on: macos-14
     timeout-minutes: 40
+    env:
+      # Khai báo biến môi trường ở cấp job để kiểm tra secret hợp lệ
+      HAS_IPA_SECRET: ${{ secrets.IPA_BASE64 != '' }}
 
     steps:
       - name: Checkout
@@ -83,7 +86,8 @@ jobs:
           ls -la out/
 
       - name: Inject IPA (optional)
-        if: ${{ secrets.IPA_BASE64 != '' }}
+        # Sử dụng biến env.HAS_IPA_SECRET thay vì secrets trực tiếp trong if
+        if: env.HAS_IPA_SECRET == 'true'
         env:
           IPA_BASE64: ${{ secrets.IPA_BASE64 }}
           SIGN_ID: ${{ secrets.SIGN_ID }}
