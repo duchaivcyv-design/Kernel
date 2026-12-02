@@ -43,7 +43,7 @@ const aim_diag_t *aim_diag(void) { return &g_diag; }
 
 bool aim_init(void) {
     if (g_inited) return true;
-    aim_state_reset(&g_st, (uint32_t)(ffvn_now_ms() & 0xFFFFFFFF));
+    aim_state_reset(&g_st, (uint32_t)((uint64_t)ffvn_now_ms() & 0xFFFFFFFFu));
     g_kPlayer = il2_class("", CLS_LOCAL_PLAYER);
     if (g_kPlayer) il2_cache_resolve(g_kPlayer, FLD_LP_AIMDIR, &g_fAimDir);
     g_inited = true;
@@ -52,7 +52,7 @@ bool aim_init(void) {
 }
 
 void aim_reset_state(void) {
-    aim_state_reset(&g_st, (uint32_t)(ffvn_now_ms() & 0xFFFFFFFF));
+    aim_state_reset(&g_st, (uint32_t)((uint64_t)ffvn_now_ms() & 0xFFFFFFFFu));
     memset(&g_diag, 0, sizeof(g_diag));
 }
 
@@ -183,7 +183,7 @@ void aim_frame(void) {
     dur *= mult;
     if (dur < 16.0f) dur = 16.0f;
 
-    if (touch_drag(cross, delta, dur, (uint32_t)(ffvn_now_ms() & 0xFFFFFFFF))) {
+    if (touch_drag(cross, delta, dur, (uint32_t)((uint64_t)ffvn_now_ms() & 0xFFFFFFFFu))) {
         g_diag.drags++;
     }
 }
