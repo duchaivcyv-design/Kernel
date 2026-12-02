@@ -25,7 +25,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    # Đã đổi thành macos-latest để tự động dùng bản macOS mới nhất ổn định
+    runs-on: macos-latest
     timeout-minutes: 40
     env:
       # Khai báo biến môi trường ở cấp job để kiểm tra secret hợp lệ
