@@ -21,8 +21,16 @@
 #include "ui/ui.h"
 #include "util/config.h"
 
-/* định nghĩa trong game_loop.m */
+/* định nghĩa trong game_loop.m (file .m -> linkage C).
+   Tweak.xm biên dịch bằng Objective-C++ nên PHẢI bọc extern "C",
+   nếu không tên sẽ bị mangle (__Z12game_ui_tickv) và crash lúc gọi. */
+#ifdef __cplusplus
+extern "C" {
+#endif
 extern void game_ui_tick(void);
+#ifdef __cplusplus
+}
+#endif
 
 static bool      g_booted = false;
 static NSTimer  *g_timer  = nil;

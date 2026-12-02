@@ -93,22 +93,33 @@ FFVNMenu_FILES += src/ui/menu_esp.m
 FFVNMenu_FILES += src/ui/menu_misc.m
 FFVNMenu_FILES += src/ui/overlay.m
 
-FFVNMenu_CFLAGS   = -fobjc-arc -I$(THEOS_PROJECT_DIR)/src -O2 -fvisibility=hidden \
+# ------------------------------------------------------------
+# CỜ BIÊN DỊCH — ĐỌC KỸ TRƯỚC KHI SỬA
+#
+# Theos truyền cờ theo ngôn ngữ của từng file:
+#   .c            -> chỉ nhận CFLAGS
+#   .m            -> CFLAGS + OBJCFLAGS
+#   .mm / .xm     -> CFLAGS + OBJCFLAGS + CCFLAGS + OBJCCFLAGS   (ObjC++)
+#
+# => TUYỆT ĐỐI KHÔNG đặt "-std=gnu11" vào CFLAGS / CCFLAGS / OBJCFLAGS,
+#    vì .xm và .mm được biên dịch bằng Objective-C++ và clang sẽ chết ngay:
+#      error: invalid argument '-std=gnu11' not allowed with 'Objective-C++'
+#    C (.c) không cần khai báo std vì clang mặc định đã là gnu17 (> C11),
+#    code C11/C99 vẫn build bình thường.
+#    Chuẩn C++ chỉ khai báo ở OBJCCFLAGS (chỉ áp cho .mm/.xm).
+# ------------------------------------------------------------
+FFVNMenu_CFLAGS   = -I$(THEOS_PROJECT_DIR)/src -O2 -fvisibility=hidden \
                     -fno-stack-protector -Wall -Wno-unused-function -Wno-unused-variable \
-                    -Wno-deprecated-declarations
-
-# Thêm dòng này để chỉ định cờ riêng cho Tweak.xm (Objective-C++)
-Tweak.xm_CFLAGS = -std=gnu++17
-
-# Và thêm lại dòng CCFLAGS nếu thực sự cần cho file C
-FFVNMenu_CCFLAGS = -std=gnu11
-
-# ĐÃ XOÁ SẠCH DÒNG FFVNMenu_OBJCFLAGS = -std=gnu11
-# Tweak.xm sẽ tự động dùng chuẩn C++ mặc định (gnu++14/17) do Xcode quy định.
-
+                    -Wno-deprecated-declarations -Wno-unused-command-line-argument
+FFVNMenu_OBJCFLAGS  = -fobjc-arc
+FFVNMenu_OBJCCFLAGS = -fobjc-arc -std=gnu++17
 FFVNMenu_FRAMEWORKS = UIKit Foundation QuartzCore CoreGraphics CoreFoundation CoreMotion
 FFVNMenu_PRIVATE_FRAMEWORKS = IOKit
-FFVNMenu_LIBRARIES = substrate
+# Không link substrate: hook engine trong src/anti/hook.c tự viết (xem hook.h),
+# trong code không có lời gọi MSHookFunction/MSHookMessageEx nào.
+# Symbol hệ thống đã được giải bằng -Wl,-undefined,dynamic_lookup bên dưới,
+# nên bỏ -lsubstrate để tránh "ld: library not found for -lsubstrate"
+# khi Theos không kèm sẵn lib đó.
 FFVNMenu_LDFLAGS  = -Wl,-undefined,dynamic_lookup -Wl,-dead_strip -Wl,-no_deduplicate
 
 include $(THEOS_MAKE_PATH)/tweak.mk
