@@ -1,0 +1,103 @@
+name: build
+
+# Build tweak bằng runner macOS (không cần máy Mac của bạn).
+# Kết quả: artifact FFVNMenu.dylib + .deb + (tuỳ chọn) IPA đã inject.
+#
+# Cách dùng:
+#   1. push repo lên GitHub
+#   2. Actions -> build -> Run workflow
+#   3. tải artifact ở cuối trang chạy
+#
+# Muốn ra IPA: thêm 2 repository secrets
+#   IPA_BASE64   = base64 của file IPA đã decrypt
+#   SIGN_ID      = tên identity ký (bỏ trống = ad-hoc ldid)
+# Cảnh báo: IPA đó phải là bản ĐÃ DECRYPT, nếu không app sẽ crash khi mở.
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      strip:
+        description: "Strip symbol (1 = có)"
+        required: false
+        default: "1"
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          uname -a
+          xcodebuild -version || true
+          python3 --version
+
+      - name: Install dependencies
+        run: |
+          brew update >/dev/null 2>&1 || true
+          brew install ldid xz insert_dylib >/dev/null 2>&1 || brew install ldid xz || true
+          which ldid || echo "ldid missing"
+
+      - name: Install Theos
+        run: |
+          export THEOS=$HOME/theos
+          git clone --recursive https://github.com/theos/theos.git $THEOS --depth 1
+          curl -L https://github.com/theos/sdks/archive/master.tar.gz -o /tmp/sdks.tgz
+          mkdir -p $THEOS/sdks && tar -xzf /tmp/sdks.tgz -C /tmp
+          cp -r /tmp/sdks-master/iPhoneOS*.sdk $THEOS/sdks/ || true
+          ls $THEOS/sdks
+
+      - name: Generate files
+        run: |
+          python3 tools/gen_obfstr.py
+          python3 tools/gen_layout.py --help >/dev/null
+          python3 tools/check_project.py
+
+      - name: Test C core
+        run: bash scripts/check_local.sh --tests-only
+
+      - name: Build package
+        env:
+          THEOS: ${{ github.workspace }}/../theos
+        run: |
+          export THEOS=$HOME/theos
+          export PATH=$THEOS/bin:$PATH
+          make package FINALPACKAGE=1
+          ls -la packages/ || true
+
+      - name: Collect dylib
+        run: |
+          mkdir -p out
+          DYLIB=$(find .theos/obj -name 'FFVNMenu.dylib' | head -1)
+          if [ -z "$DYLIB" ]; then echo "no dylib"; exit 1; fi
+          cp "$DYLIB" out/FFVNMenu.dylib
+          if [ "${{ github.event.inputs.strip || '1' }}" = "1" ]; then
+            xcrun llvm-strip --strip-all out/FFVNMenu.dylib || strip -x out/FFVNMenu.dylib || true
+          fi
+          ls -la out/
+
+      - name: Inject IPA (optional)
+        if: ${{ secrets.IPA_BASE64 != '' }}
+        env:
+          IPA_BASE64: ${{ secrets.IPA_BASE64 }}
+          SIGN_ID: ${{ secrets.SIGN_ID }}
+        run: |
+          echo "$IPA_BASE64" | base64 -d > /tmp/in.ipa
+          bash scripts/inject_ipa.sh /tmp/in.ipa out/FFVNMenu.dylib /tmp/out.ipa || echo "inject failed (xem log)"
+          cp /tmp/out.ipa out/ 2>/dev/null || true
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffvn-menu-v2
+          path: |
+            out/**
+            packages/*.deb
+          if-no-files-found: warn
+          retention-days: 14
